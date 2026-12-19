@@ -34,7 +34,7 @@ class FlipModelsTest {
             GeMath.analyzeItem(cb, limitResetAtMillis = now + 60_000L, nowMillis = now, isFavorite = false, latestRefTimeSec = null),
             GeMath.analyzeItem(shark, limitResetAtMillis = null, nowMillis = now, isFavorite = false, latestRefTimeSec = null)
         )
-        val sorted = GeMath.filterAndSort(analyzed, FilterState(sortBy = SortOption.SCORE_DESC), AppSettings())
+        val sorted = GeMath.filterAndSort(analyzed, FilterState(profitableOnly = false, sortBy = SortOption.SCORE_DESC), AppSettings())
         assertEquals(shark.id, sorted.first().item.id)
         assertEquals(cb.id, sorted.last().item.id)
     }
