@@ -130,6 +130,26 @@ data class GeSlot(
     val invested: Long get() = buyPrice * qty.toLong()
     val expectedTaxPerUnit: Long get() = GeMath.calcGeTax(targetSellPrice, taxExempt)
     val expectedProfit: Long get() = (targetSellPrice - expectedTaxPerUnit - buyPrice) * qty.toLong()
+    val breakEvenSell: Long get() = GeMath.calcBreakEvenSell(buyPrice, taxExempt)
+    val isBelowBreakEven: Boolean get() = targetSellPrice < breakEvenSell
+}
+
+data class SlotMarketDelta(
+    val liveLow: Long,
+    val liveHigh: Long,
+    val buyDeltaFromLive: Long,
+    val sellDeltaFromLive: Long
+) {
+    companion object {
+        fun compute(slot: GeSlot, liveItem: FlipItem): SlotMarketDelta {
+            return SlotMarketDelta(
+                liveLow = liveItem.low,
+                liveHigh = liveItem.high,
+                buyDeltaFromLive = liveItem.low - slot.buyPrice,
+                sellDeltaFromLive = liveItem.high - slot.targetSellPrice
+            )
+        }
+    }
 }
 
 data class LimitEntry(

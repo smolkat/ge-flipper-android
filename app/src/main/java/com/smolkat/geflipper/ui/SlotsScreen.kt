@@ -2,15 +2,21 @@ package com.smolkat.geflipper.ui
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.res.ColorStateList
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.smolkat.geflipper.R
 import com.smolkat.geflipper.core.GeMath
 import com.smolkat.geflipper.core.GeSlot
+import com.smolkat.geflipper.core.SlotMarketDelta
 import com.smolkat.geflipper.core.SlotStatus
 import com.smolkat.geflipper.data.FlipController
 import com.smolkat.geflipper.ui.UiTheme.margins
@@ -25,17 +31,22 @@ class SlotsScreen(
 ) {
     val view: LinearLayout = UiTheme.col(context)
 
+    private var palette: Palette = UiTheme.resolve(context, controller.settings.themeMode, controller.settings.accent)
     private var lastSig: String = ""
     private var limitTimers: MutableMap<Int, TextView> = HashMap()
     private val timeFmt = SimpleDateFormat("MMM d, HH:mm", Locale.US)
 
     fun render(p: Palette) {
+        palette = p
         val sig = buildString {
             append(p.bg).append('|').append(p.accent).append('|')
             append(controller.settings.capitalGp).append('|')
             append(controller.settings.reserveGp).append('|')
             append(controller.settings.maxSlots).append('|')
-            append(controller.slots.joinToString(",") { "${it.slotId}:${it.status.name}:${it.qty}:${it.buyPrice}:${it.targetSellPrice}" }).append('|')
+            append(controller.slots.joinToString(",") { s ->
+                val live = controller.getLiveItem(s.itemId)
+                "${s.slotId}:${s.status.name}:${s.qty}:${s.buyPrice}:${s.targetSellPrice}:${live?.low ?: 0}:${live?.high ?: 0}"
+            }).append('|')
             append(controller.limits.keys.sorted().joinToString(",")).append('|')
             append(controller.ledger.size).append(':').append(controller.ledger.firstOrNull()?.id ?: "")
         }
@@ -352,7 +363,7 @@ class SlotsScreen(
         }
 
         val card = UiTheme.col(context).apply {
-            background = UiTheme.roundedBg(context, p.surface, 14f, p.border, 1f)
+            background = UiTheme.roundedBg(context, p.surface, 14f, UiTheme.withAlpha(p.warning, 0x88), 1.25f)
             setPadding(UiTheme.dp(context, 13f), UiTheme.dp(context, 11f), UiTheme.dp(context, 13f), UiTheme.dp(context, 11f))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -362,41 +373,84 @@ class SlotsScreen(
 
         val top = UiTheme.row(context)
         top.addView(
+            ImageView(context).apply {
+                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 14f), UiTheme.dp(context, 14f))
+                    .margins(context, right = 5f)
+                setImageResource(R.drawable.ic_lock)
+                imageTintList = ColorStateList.valueOf(p.warning)
+            }
+        )
+        top.addView(
             UiTheme.label(context, slot.itemName, 14f, p.textPrimary, bold = true).apply {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
         )
-        top.addView(UiTheme.badge(context, slot.status.label.uppercase(Locale.US), statusColor, statusBg, sizeSp = 9.5f))
+        top.addView(UiTheme.badge(context, "LOCKED • ${slot.status.label.uppercase(Locale.US)}", statusColor, statusBg, sizeSp = 9.5f))
         card.addView(top)
 
+        // Locked prices grid (unaffected by live sync)
         val mid = UiTheme.row(context).apply {
+            background = UiTheme.roundedBg(context, p.surfaceAlt, 9f)
+            setPadding(UiTheme.dp(context, 10f), UiTheme.dp(context, 7f), UiTheme.dp(context, 10f), UiTheme.dp(context, 7f))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).margins(context, top = 6f)
+            ).margins(context, top = 7f)
         }
-        mid.addView(
+        val bCol = UiTheme.col(context).apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
+        bCol.addView(UiTheme.label(context, "LOCKED BUY", 8.5f, p.textMuted, bold = true))
+        bCol.addView(UiTheme.label(context, GeMath.formatGp(slot.buyPrice), 12.5f, p.info, bold = true, tabular = true))
+        val sCol = UiTheme.col(context).apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
+        sCol.addView(UiTheme.label(context, "TARGET SELL", 8.5f, p.textMuted, bold = true))
+        sCol.addView(UiTheme.label(context, GeMath.formatGp(slot.targetSellPrice), 12.5f, p.accent, bold = true, tabular = true))
+        val pCol = UiTheme.col(context).apply {
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f)
+        }
+        pCol.addView(UiTheme.label(context, "EST. PROFIT (×${GeMath.formatCompact(slot.qty.toLong())})", 8.5f, p.textMuted, bold = true))
+        pCol.addView(
             UiTheme.label(
                 context,
-                "${GeMath.formatGp(slot.qty.toLong())}× • ${GeMath.formatGp(slot.buyPrice)} → ${GeMath.formatGp(slot.targetSellPrice)}",
-                11.5f,
-                p.textSecondary,
-                tabular = true
-            ).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-        )
-        mid.addView(
-            UiTheme.label(
-                context,
-                "${GeMath.formatSignedGp(slot.expectedProfit)} est.",
-                11.5f,
+                GeMath.formatSignedGp(slot.expectedProfit),
+                12.5f,
                 if (slot.expectedProfit >= 0L) p.positive else p.negative,
                 bold = true,
                 tabular = true
             )
         )
+        mid.addView(bCol)
+        mid.addView(sCol)
+        mid.addView(pCol)
         card.addView(mid)
+
+        // Break-even + live market comparison strip
+        val liveItem = controller.getLiveItem(slot.itemId)
+        val liveLine = buildString {
+            append("Break-even: ${GeMath.formatGp(slot.breakEvenSell)}")
+            if (slot.isBelowBreakEven) append(" ⚠")
+            if (liveItem != null && liveItem.low > 0L && liveItem.high > 0L) {
+                val delta = SlotMarketDelta.compute(slot, liveItem)
+                val sSign = if (delta.sellDeltaFromLive > 0L) "+" else ""
+                append("  •  Live: ${GeMath.formatGp(delta.liveLow)}/${GeMath.formatGp(delta.liveHigh)}")
+                if (delta.sellDeltaFromLive != 0L) {
+                    append(" ($sSign${GeMath.formatCompact(delta.sellDeltaFromLive)} vs target)")
+                }
+            }
+        }
+        card.addView(
+            UiTheme.label(
+                context,
+                liveLine,
+                10f,
+                if (slot.isBelowBreakEven) p.negative else p.textMuted,
+                tabular = true
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).margins(context, top = 5f)
+            }
+        )
 
         val acts = UiTheme.row(context).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -407,44 +461,69 @@ class SlotsScreen(
         acts.addView(
             UiTheme.pillButton(
                 context, "Cancel", p.textMuted, p.surfaceAlt, p.ripple,
-                sizeSp = 10.5f, horizPadDp = 9f, vertPadDp = 5f
+                sizeSp = 10.5f, horizPadDp = 8f, vertPadDp = 5f
             ) { controller.removeSlot(slot.slotId) }.apply {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).margins(context, right = 6f)
+                ).margins(context, right = 5f)
+            }
+        )
+        acts.addView(
+            UiTheme.pillButton(
+                context, "Edit Lock", p.warning, p.warningSoft, p.ripple,
+                sizeSp = 10.5f, horizPadDp = 8f, vertPadDp = 5f
+            ) { showEditLockDialog(slot) }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).margins(context, right = 5f)
             }
         )
         acts.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
         if (slot.status != SlotStatus.READY) {
-            val nextLabel = if (slot.status == SlotStatus.BUYING) "Mark Selling" else "Mark Ready"
+            val nextLabel = if (slot.status == SlotStatus.BUYING) "Selling" else "Ready"
             acts.addView(
                 UiTheme.pillButton(
                     context, nextLabel, p.info, p.infoSoft, p.ripple,
-                    sizeSp = 10.5f, horizPadDp = 10f, vertPadDp = 5f
+                    sizeSp = 10.5f, horizPadDp = 9f, vertPadDp = 5f
                 ) { controller.advanceSlotStatus(slot.slotId) }.apply {
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).margins(context, right = 6f)
+                    ).margins(context, right = 5f)
                 }
             )
         }
         acts.addView(
             UiTheme.pillButton(
                 context, "Log Profit", p.onAccent, p.positive, p.ripple,
-                sizeSp = 10.5f, horizPadDp = 11f, vertPadDp = 5f
+                sizeSp = 10.5f, horizPadDp = 10f, vertPadDp = 5f
             ) { showCompleteDialog(slot) }
         )
         card.addView(acts)
         return card
     }
 
-    private fun showCompleteDialog(slot: GeSlot) {
+    private fun showEditLockDialog(slot: GeSlot) {
         val box = UiTheme.col(context).apply {
             setPadding(UiTheme.dp(context, 18f), UiTheme.dp(context, 12f), UiTheme.dp(context, 18f), UiTheme.dp(context, 4f))
         }
-        box.addView(UiTheme.label(context, "Actual Sell Price (GP)", 11.5f, 0xFF64748B.toInt(), bold = true))
+        box.addView(UiTheme.label(context, "Locked Buy Price (GP)", 11.5f, palette.textSecondary, bold = true))
+        val buyEt = EditText(context).apply {
+            setText(slot.buyPrice.toString())
+            isSingleLine = true
+        }
+        box.addView(buyEt)
+
+        box.addView(
+            UiTheme.label(context, "Locked Target Sell Price (GP)", 11.5f, palette.textSecondary, bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).margins(context, top = 10f)
+            }
+        )
         val sellEt = EditText(context).apply {
             setText(slot.targetSellPrice.toString())
             isSingleLine = true
@@ -452,7 +531,7 @@ class SlotsScreen(
         box.addView(sellEt)
 
         box.addView(
-            UiTheme.label(context, "Quantity Sold", 11.5f, 0xFF64748B.toInt(), bold = true).apply {
+            UiTheme.label(context, "Quantity", 11.5f, palette.textSecondary, bold = true).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -464,6 +543,85 @@ class SlotsScreen(
             isSingleLine = true
         }
         box.addView(qtyEt)
+
+        AlertDialog.Builder(context)
+            .setTitle("Edit Lock: ${slot.itemName}")
+            .setView(box)
+            .setPositiveButton("Save Lock") { _, _ ->
+                val b = GeMath.parseGpInput(buyEt.text?.toString() ?: "") ?: slot.buyPrice
+                val s = GeMath.parseGpInput(sellEt.text?.toString() ?: "") ?: slot.targetSellPrice
+                val q = (GeMath.parseGpInput(qtyEt.text?.toString() ?: "") ?: slot.qty.toLong()).toInt().coerceAtLeast(1)
+                controller.updateSlotPrices(slot.slotId, b, s, q)
+                Toast.makeText(context, "Updated locked prices", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showCompleteDialog(slot: GeSlot) {
+        val box = UiTheme.col(context).apply {
+            setPadding(UiTheme.dp(context, 18f), UiTheme.dp(context, 12f), UiTheme.dp(context, 18f), UiTheme.dp(context, 4f))
+        }
+        box.addView(
+            UiTheme.label(
+                context,
+                "Locked Buy: ${GeMath.formatGp(slot.buyPrice)} GP • Break-Even: ${GeMath.formatGp(slot.breakEvenSell)} GP",
+                11.5f,
+                palette.textMuted,
+                tabular = true
+            )
+        )
+        box.addView(
+            UiTheme.label(context, "Actual Sell Price (GP)", 11.5f, palette.textSecondary, bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).margins(context, top = 10f)
+            }
+        )
+        val sellEt = EditText(context).apply {
+            setText(slot.targetSellPrice.toString())
+            isSingleLine = true
+        }
+        box.addView(sellEt)
+
+        box.addView(
+            UiTheme.label(context, "Quantity Sold", 11.5f, palette.textSecondary, bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).margins(context, top = 10f)
+            }
+        )
+        val qtyEt = EditText(context).apply {
+            setText(slot.qty.toString())
+            isSingleLine = true
+        }
+        box.addView(qtyEt)
+
+        val previewTv = UiTheme.label(context, "", 12f, palette.positive, bold = true, tabular = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).margins(context, top = 10f)
+        }
+        fun refreshPreview() {
+            val sp = GeMath.parseGpInput(sellEt.text?.toString() ?: "") ?: slot.targetSellPrice
+            val q = (GeMath.parseGpInput(qtyEt.text?.toString() ?: "") ?: slot.qty.toLong()).coerceAtLeast(1L)
+            val tax = GeMath.calcGeTax(sp, slot.taxExempt)
+            val prof = (sp - tax - slot.buyPrice) * q
+            previewTv.text = "Net Profit: ${GeMath.formatSignedGp(prof)} GP (tax -${GeMath.formatGp(tax * q)})"
+            previewTv.setTextColor(if (prof >= 0L) palette.positive else palette.negative)
+        }
+        val pw = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) { refreshPreview() }
+        }
+        sellEt.addTextChangedListener(pw)
+        qtyEt.addTextChangedListener(pw)
+        refreshPreview()
+        box.addView(previewTv)
 
         AlertDialog.Builder(context)
             .setTitle("Complete ${slot.itemName}")

@@ -11,7 +11,7 @@ Zero runtime third-party dependencies (`android.useAndroidX=false`), pure Androi
 - **Composite Flip Score (0–100)** — ranks opportunities using post-tax margin, ROI %, estimated fill speed (Empirical Bayes 1h/24h model), liquidity, spread friction, and trade recency flags (`Stale`, `Low Vol`, `Wide Spread`, `0% Tax`).
 - **Exact OSRS 2% GE Tax Math** — floored 2% seller tax, exempt under 50 GP & bonds, 5M GP cap (250M+ sell), and exact break-even sell calculation.
 - **Interactive Flip Simulator** — supports OSRS GP shorthand (`11m`, `2.5m`, `500k`), `+1/-1 GP` & `Break-Even` presets, custom `Canvas` cost/tax/profit breakdown bar, 24h directional volume flow bar, and 3 aggression scenarios (*Fast*, *Your Offer*, *Patient*).
-- **8-Slot GE Tracker & Profit Ledger** — tracks active buy/sell/ready offers, visualizes Locked / Deployable / Reserve GP allocation, logs completed flips, calculates 24h/Total profit & win rate, and renders a profit bar chart.
+- **8-Slot GE Tracker & Locked Trade Prices** — locks your buy price, target sell price, and quantity until the trade completes so live Wiki syncs never overwrite what you bought at or plan to sell for. Shows a `LOCKED` strip on Market cards, locks Simulator inputs with live market delta comparison, provides explicit **Edit Lock**, break-even warnings, live post-tax **Log Profit** preview, Locked / Deployable / Reserve GP bar, win rate, and a profit bar chart.
 - **Real 4-Hour Buy Limit Timers** — replaces static checkboxes with live wall-clock countdown timers that auto-expire and optionally fire notifications when limits reset.
 - **Dynamic Runtime Themes** — System / Dark / AMOLED / Light + 4 accent palettes (Gold, Emerald, Rune, Crimson) with tabular numerals (`tnum`).
 

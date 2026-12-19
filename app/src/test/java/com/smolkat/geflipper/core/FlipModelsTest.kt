@@ -70,4 +70,35 @@ class FlipModelsTest {
         assertTrue(ItemCategory.RESOURCES in cats)
         assertTrue(ItemCategory.GEAR in cats)
     }
+
+    @Test
+    fun lockedSlotPricesUnaffectedByLiveMarketDelta() {
+        val slot = GeSlot(
+            slotId = "s1",
+            itemId = 385,
+            itemName = "Shark",
+            qty = 1000,
+            buyPrice = 720L,
+            targetSellPrice = 760L,
+            status = SlotStatus.SELLING,
+            startedAtMillis = 1_700_000_000_000L
+        )
+        assertEquals(734L, slot.breakEvenSell)
+        assertEquals(false, slot.isBelowBreakEven)
+        val origProfit = slot.expectedProfit
+
+        // Simulate live Wiki prices moving wildly
+        val liveMoved = DefaultItems.SNAPSHOT.first { it.id == 385 }.copy(low = 690L, high = 795L)
+        val delta = SlotMarketDelta.compute(slot, liveMoved)
+
+        assertEquals(-30L, delta.buyDeltaFromLive)
+        assertEquals(35L, delta.sellDeltaFromLive)
+        // Locked slot metrics remain strictly identical
+        assertEquals(720L, slot.buyPrice)
+        assertEquals(760L, slot.targetSellPrice)
+        assertEquals(origProfit, slot.expectedProfit)
+
+        val underwater = slot.copy(targetSellPrice = 730L)
+        assertTrue(underwater.isBelowBreakEven)
+    }
 }

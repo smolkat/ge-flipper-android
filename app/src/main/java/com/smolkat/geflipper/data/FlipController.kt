@@ -165,6 +165,33 @@ class FlipController(private val appContext: Context) {
         notifyListeners()
     }
 
+    fun getActiveSlotForItem(itemId: Int): GeSlot? =
+        slots.firstOrNull { it.itemId == itemId }
+
+    fun getActiveSlotsByItem(): Map<Int, GeSlot> {
+        val map = HashMap<Int, GeSlot>(slots.size)
+        for (s in slots) {
+            if (s.itemId !in map) map[s.itemId] = s
+        }
+        return map
+    }
+
+    fun getLiveItem(itemId: Int): FlipItem? =
+        items.firstOrNull { it.id == itemId }
+
+    fun updateSlotPrices(slotId: String, buyPrice: Long, targetSellPrice: Long, qty: Int) {
+        slots = slots.map { s ->
+            if (s.slotId != slotId) s
+            else s.copy(
+                buyPrice = buyPrice.coerceAtLeast(1L),
+                targetSellPrice = targetSellPrice.coerceAtLeast(1L),
+                qty = qty.coerceAtLeast(1)
+            )
+        }
+        store.saveSlots(slots)
+        notifyListeners()
+    }
+
     fun addOrUpdateSlot(
         itemId: Int,
         itemName: String,

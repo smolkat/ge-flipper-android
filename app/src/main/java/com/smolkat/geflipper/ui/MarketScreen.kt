@@ -63,6 +63,7 @@ class MarketScreen(
             visibleLimit = PAGE_SIZE
         }
 
+        val activeSlotsByItem = controller.getActiveSlotsByItem()
         val pageItems = filtered.take(visibleLimit)
         val sig = buildString {
             append(p.bg).append('|').append(p.accent).append('|')
@@ -71,6 +72,7 @@ class MarketScreen(
             append(controller.syncStatus.name).append('|')
             append(controller.limits.keys.sorted().joinToString(",")).append('|')
             append(controller.favorites.sorted().joinToString(",")).append('|')
+            append(controller.slots.joinToString(",") { "${it.itemId}:${it.status.name}:${it.buyPrice}:${it.targetSellPrice}:${it.qty}" }).append('|')
             append(pageItems.joinToString(",") { "${it.item.id}:${it.item.low}:${it.item.high}:${it.flipScore}" })
         }
 
@@ -89,7 +91,7 @@ class MarketScreen(
         renderCategoryChips(p)
         renderFilterChips(p)
         renderHeroCard(p, controller.getTopOpportunity(), filtered)
-        renderItemList(p, filtered, pageItems)
+        renderItemList(p, filtered, pageItems, activeSlotsByItem)
     }
 
     fun updateDynamicTexts() {
@@ -503,7 +505,12 @@ class MarketScreen(
         container.addView(card)
     }
 
-    private fun renderItemList(p: Palette, allFiltered: List<AnalyzedItem>, pageItems: List<AnalyzedItem>) {
+    private fun renderItemList(
+        p: Palette,
+        allFiltered: List<AnalyzedItem>,
+        pageItems: List<AnalyzedItem>,
+        activeSlotsByItem: Map<Int, com.smolkat.geflipper.core.GeSlot>
+    ) {
         val container = listContainer ?: return
         container.removeAllViews()
         limitCountdownRefs.clear()
@@ -518,7 +525,7 @@ class MarketScreen(
         }
 
         for (a in pageItems) {
-            container.addView(buildItemCard(p, a))
+            container.addView(buildItemCard(p, a, activeSlotsByItem[a.item.id]))
         }
 
         val remaining = allFiltered.size - pageItems.size
@@ -547,7 +554,11 @@ class MarketScreen(
         }
     }
 
-    private fun buildItemCard(p: Palette, a: AnalyzedItem): View {
+    private fun buildItemCard(
+        p: Palette,
+        a: AnalyzedItem,
+        activeSlot: com.smolkat.geflipper.core.GeSlot?
+    ): View {
         val isProfitable = a.netMargin > 0L
         val card = UiTheme.col(context).apply {
             background = UiTheme.rippleBg(
@@ -555,8 +566,12 @@ class MarketScreen(
                 if (a.limitReached) UiTheme.withAlpha(p.surface, 0xBB) else p.surface,
                 p.ripple,
                 14f,
-                if (a.limitReached) UiTheme.withAlpha(p.warning, 0x55) else p.border,
-                1f
+                when {
+                    activeSlot != null -> UiTheme.withAlpha(p.warning, 0xAA)
+                    a.limitReached -> UiTheme.withAlpha(p.warning, 0x55)
+                    else -> p.border
+                },
+                if (activeSlot != null) 1.25f else 1f
             )
             setPadding(UiTheme.dp(context, 13f), UiTheme.dp(context, 11f), UiTheme.dp(context, 13f), UiTheme.dp(context, 11f))
             layoutParams = LinearLayout.LayoutParams(
@@ -625,6 +640,41 @@ class MarketScreen(
         }
         head.addView(starBtn)
         card.addView(head)
+
+        // Pinned locked-trade strip when an active GE slot exists for this item
+        if (activeSlot != null) {
+            val lockStrip = UiTheme.row(context).apply {
+                background = UiTheme.roundedBg(context, p.warningSoft, 9f, UiTheme.withAlpha(p.warning, 0x77), 1f)
+                setPadding(UiTheme.dp(context, 9f), UiTheme.dp(context, 6f), UiTheme.dp(context, 9f), UiTheme.dp(context, 6f))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).margins(context, top = 7f)
+            }
+            lockStrip.addView(
+                android.widget.ImageView(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 13f), UiTheme.dp(context, 13f))
+                        .margins(context, right = 5f)
+                    setImageResource(R.drawable.ic_lock)
+                    imageTintList = android.content.res.ColorStateList.valueOf(p.warning)
+                }
+            )
+            lockStrip.addView(
+                UiTheme.label(
+                    context,
+                    "LOCKED ${activeSlot.status.label.uppercase(java.util.Locale.US)}: ${GeMath.formatGp(activeSlot.buyPrice)} → ${GeMath.formatGp(activeSlot.targetSellPrice)} (×${GeMath.formatCompact(activeSlot.qty.toLong())})",
+                    10.5f,
+                    p.warning,
+                    bold = true,
+                    tabular = true,
+                    singleLine = true
+                ).apply {
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+            )
+            card.addView(lockStrip)
+        }
 
         // Metrics grid: Buy | Sell | Tax | Margin
         val grid = UiTheme.row(context).apply {
@@ -820,9 +870,9 @@ class MarketScreen(
         actRow.addView(
             UiTheme.pillButton(
                 context,
-                "Simulate →",
+                if (activeSlot != null) "View Locked →" else "Simulate →",
                 p.onAccent,
-                p.accent,
+                if (activeSlot != null) p.warning else p.accent,
                 p.ripple,
                 sizeSp = 11f,
                 horizPadDp = 12f,
