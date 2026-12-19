@@ -1,0 +1,81 @@
+name: Build Android App
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Test & Build APKs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build Debug & Shrunk Release APKs
+        run: ./gradlew assembleDebug assembleRelease --stacktrace
+
+      - name: Inspect APK sizes & generate SHA-256 checksums
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/GEFlipper-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/GEFlipper-release.apk
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh dist/
+          echo "### APK Build Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Artifact | Size |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+          for f in dist/*.apk; do
+            echo "| \`$(basename "$f")\` | $(du -h "$f" | cut -f1) ($(stat -c%s "$f") bytes) |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
+          cat dist/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+          echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Release APK (R8 shrunk, signed)
+        uses: actions/upload-artifact@v7
+        with:
+          name: GEFlipper-release-apk
+          path: |
+            dist/GEFlipper-release.apk
+            dist/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: GEFlipper-debug-apk
+          path: dist/GEFlipper-debug.apk
+          retention-days: 14
+
+      - name: Upload unit test report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/testDebugUnitTest/
+          retention-days: 14

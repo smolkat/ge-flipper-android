@@ -1,0 +1,53 @@
+# GEFlipper (Android)
+
+An ultra-lightweight, pure-Kotlin native Android app for Old School RuneScape (OSRS) Grand Exchange flipping.
+
+Zero runtime third-party dependencies (`android.useAndroidX=false`), pure Android SDK views + custom `Canvas` charts + monochrome vector drawables, shrunk via R8 for a tiny APK footprint.
+
+## Features
+
+- **Live Wiki API Sync (`prices.runescape.wiki`)** — fetches `/latest`, `/1h`, and `/24h` price/volume flows with offline caching and built-in 29-item snapshot fallback. Includes configurable auto-sync (Manual / 1m / 5m / 15m).
+- **Add Any OSRS Item** — searches the full Wiki `/mapping` catalog (2,000+ tradeable items cached locally) and adds custom items straight to your watchlist.
+- **Composite Flip Score (0–100)** — ranks opportunities using post-tax margin, ROI %, estimated fill speed (Empirical Bayes 1h/24h model), liquidity, spread friction, and trade recency flags (`Stale`, `Low Vol`, `Wide Spread`, `0% Tax`).
+- **Exact OSRS 2% GE Tax Math** — floored 2% seller tax, exempt under 50 GP & bonds, 5M GP cap (250M+ sell), and exact break-even sell calculation.
+- **Interactive Flip Simulator** — supports OSRS GP shorthand (`11m`, `2.5m`, `500k`), `+1/-1 GP` & `Break-Even` presets, custom `Canvas` cost/tax/profit breakdown bar, 24h directional volume flow bar, and 3 aggression scenarios (*Fast*, *Your Offer*, *Patient*).
+- **8-Slot GE Tracker & Profit Ledger** — tracks active buy/sell/ready offers, visualizes Locked / Deployable / Reserve GP allocation, logs completed flips, calculates 24h/Total profit & win rate, and renders a profit bar chart.
+- **Real 4-Hour Buy Limit Timers** — replaces static checkboxes with live wall-clock countdown timers that auto-expire and optionally fire notifications when limits reset.
+- **Dynamic Runtime Themes** — System / Dark / AMOLED / Light + 4 accent palettes (Gold, Emerald, Rune, Crimson) with tabular numerals (`tnum`).
+
+## Architecture
+
+```text
+app/src/main/java/com/smolkat/geflipper/
+├── core/        # Pure Kotlin math, models, default 29-item snapshot (JVM-tested)
+├── data/        # SharedPreferences + org.json store, WikiApiClient, FlipController
+├── receiver/    # LimitResetReceiver (4h GE buy limit reset notifications)
+└── ui/          # UiTheme, custom Canvas charts, Market / Simulator / Slots / Settings
+```
+
+## Build & Download APKs (GitHub Actions)
+
+Every push runs JVM unit tests and builds Debug & Release APKs in `.github/workflows/build.yml`.
+
+```bash
+gh run download <RUN_ID> -R smolkat/ge-flipper-android -n GEFlipper-release-apk
+```
+
+To publish a tagged release:
+
+```bash
+git tag v1.0.0 && git push --tags
+```
+
+### Optional Release Signing Secrets
+
+By default, CI signs the release APK with the debug keystore so it is immediately installable. To sign with your own keystore, add these repository secrets:
+
+- `RELEASE_KEYSTORE_BASE64`
+- `RELEASE_KEYSTORE_PASSWORD`
+- `RELEASE_KEY_ALIAS`
+- `RELEASE_KEY_PASSWORD`
+
+## Verification
+
+Unit tests cover OSRS tax/cap/exempt math, exact break-even prices, GP shorthand parsing, fill-time aggression ordering, Flip Score, limit-hit exclusion, slot budgets, and scenario generation.
