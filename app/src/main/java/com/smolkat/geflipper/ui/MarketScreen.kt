@@ -42,30 +42,40 @@ class MarketScreen(
     private var sortBtn: TextView? = null
 
     private var limitCountdownRefs: MutableMap<Int, TextView> = HashMap()
+    private var visibleLimit: Int = PAGE_SIZE
+    private var lastFilterResetKey: String = ""
 
     fun render(p: Palette) {
         palette = p
         val filtered = controller.getFilteredItems()
-        val sig = buildString {
-            append(p.bg).append('|').append(p.accent).append('|')
+        val filterResetKey = buildString {
             append(controller.filter.category.name).append('|')
+            append(controller.filter.searchQuery).append('|')
             append(controller.filter.sortBy.name).append('|')
             append(controller.filter.profitableOnly).append('|')
             append(controller.filter.fitsStackOnly).append('|')
             append(controller.filter.fitsSlotOnly).append('|')
             append(controller.filter.fastOnly).append('|')
-            append(controller.filter.hideLimitHit).append('|')
+            append(controller.filter.hideLimitHit)
+        }
+        if (filterResetKey != lastFilterResetKey) {
+            lastFilterResetKey = filterResetKey
+            visibleLimit = PAGE_SIZE
+        }
+
+        val pageItems = filtered.take(visibleLimit)
+        val sig = buildString {
+            append(p.bg).append('|').append(p.accent).append('|')
+            append(filterResetKey).append('|')
+            append(visibleLimit).append('|').append(filtered.size).append('|')
             append(controller.syncStatus.name).append('|')
             append(controller.limits.keys.sorted().joinToString(",")).append('|')
             append(controller.favorites.sorted().joinToString(",")).append('|')
-            append(filtered.joinToString(",") { "${it.item.id}:${it.item.low}:${it.item.high}:${it.flipScore}" })
+            append(pageItems.joinToString(",") { "${it.item.id}:${it.item.low}:${it.item.high}:${it.flipScore}" })
         }
 
-        if (view.childCount == 0 || lastStructuralSig.startsWith("SHELL:") != true) {
-            buildShell(p)
-        }
         val shellSig = "SHELL:${p.bg}|${p.accent}"
-        if (lastStructuralSig != shellSig && !lastStructuralSig.startsWith(shellSig)) {
+        if (view.childCount == 0 || !lastStructuralSig.startsWith(shellSig)) {
             buildShell(p)
         }
 
@@ -79,7 +89,7 @@ class MarketScreen(
         renderCategoryChips(p)
         renderFilterChips(p)
         renderHeroCard(p, controller.getTopOpportunity(), filtered)
-        renderItemList(p, filtered)
+        renderItemList(p, filtered, pageItems)
     }
 
     fun updateDynamicTexts() {
@@ -493,12 +503,12 @@ class MarketScreen(
         container.addView(card)
     }
 
-    private fun renderItemList(p: Palette, items: List<AnalyzedItem>) {
+    private fun renderItemList(p: Palette, allFiltered: List<AnalyzedItem>, pageItems: List<AnalyzedItem>) {
         val container = listContainer ?: return
         container.removeAllViews()
         limitCountdownRefs.clear()
 
-        if (items.isEmpty()) {
+        if (allFiltered.isEmpty()) {
             val empty = UiTheme.label(context, "No matching items. Try relaxing filters or tapping + to add any OSRS item.", 13f, p.textMuted).apply {
                 gravity = Gravity.CENTER
                 setPadding(UiTheme.dp(context, 16f), UiTheme.dp(context, 32f), UiTheme.dp(context, 16f), UiTheme.dp(context, 32f))
@@ -507,8 +517,33 @@ class MarketScreen(
             return
         }
 
-        for (a in items) {
+        for (a in pageItems) {
             container.addView(buildItemCard(p, a))
+        }
+
+        val remaining = allFiltered.size - pageItems.size
+        if (remaining > 0) {
+            val nextBatch = remaining.coerceAtMost(PAGE_SIZE)
+            val moreBtn = UiTheme.pillButton(
+                context,
+                "Show $nextBatch more ($remaining left of ${allFiltered.size})",
+                p.accent,
+                p.accentSoft,
+                p.ripple,
+                UiTheme.withAlpha(p.accent, 0x66),
+                sizeSp = 12f,
+                horizPadDp = 16f,
+                vertPadDp = 10f
+            ) {
+                visibleLimit += PAGE_SIZE
+                render(palette)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).margins(context, top = 4f, bottom = 6f)
+            }
+            container.addView(moreBtn)
         }
     }
 
@@ -931,5 +966,9 @@ class MarketScreen(
                 populateResults(queryInput.text?.toString() ?: "")
             }
         }
+    }
+
+    companion object {
+        private const val PAGE_SIZE = 40
     }
 }

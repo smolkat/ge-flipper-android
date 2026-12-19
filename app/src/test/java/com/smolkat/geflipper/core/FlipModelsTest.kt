@@ -56,8 +56,18 @@ class FlipModelsTest {
     }
 
     @Test
-    fun defaultSnapshotHas29Items() {
-        assertEquals(29, DefaultItems.SNAPSHOT.size)
-        assertTrue(DefaultItems.SNAPSHOT.all { it.limit > 0 && it.low > 0L && it.high > 0L })
+    fun defaultSnapshotHas500UniqueFlippableItems() {
+        val snap = DefaultItems.SNAPSHOT
+        assertEquals(500, snap.size)
+        assertEquals(500, snap.map { it.id }.toSet().size)
+        assertTrue(snap.all { it.name.isNotBlank() && it.limit > 0 && it.low > 0L && it.high >= it.low })
+        val cats = snap.map { it.category }.toSet()
+        assertTrue(ItemCategory.RUNES in cats)
+        assertTrue(ItemCategory.FOOD in cats)
+        assertTrue(ItemCategory.POTIONS in cats)
+        assertTrue(ItemCategory.AMMO in cats)
+        assertTrue(ItemCategory.HERBS in cats)
+        assertTrue(ItemCategory.RESOURCES in cats)
+        assertTrue(ItemCategory.GEAR in cats)
     }
 }

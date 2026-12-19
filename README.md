@@ -6,7 +6,7 @@ Zero runtime third-party dependencies (`android.useAndroidX=false`), pure Androi
 
 ## Features
 
-- **Live Wiki API Sync (`prices.runescape.wiki`)** — fetches `/latest`, `/1h`, and `/24h` price/volume flows with offline caching and built-in 29-item snapshot fallback. Includes configurable auto-sync (Manual / 1m / 5m / 15m).
+- **Live Wiki API Sync (`prices.runescape.wiki`)** — fetches `/latest`, `/1h`, and `/24h` price/volume flows with offline caching and built-in **500-item** curated snapshot fallback across Runes, Food, Potions, Ammo, Herbs, Resources, and Gear. Includes configurable auto-sync (Manual / 1m / 5m / 15m).
 - **Add Any OSRS Item** — searches the full Wiki `/mapping` catalog (2,000+ tradeable items cached locally) and adds custom items straight to your watchlist.
 - **Composite Flip Score (0–100)** — ranks opportunities using post-tax margin, ROI %, estimated fill speed (Empirical Bayes 1h/24h model), liquidity, spread friction, and trade recency flags (`Stale`, `Low Vol`, `Wide Spread`, `0% Tax`).
 - **Exact OSRS 2% GE Tax Math** — floored 2% seller tax, exempt under 50 GP & bonds, 5M GP cap (250M+ sell), and exact break-even sell calculation.
@@ -19,7 +19,7 @@ Zero runtime third-party dependencies (`android.useAndroidX=false`), pure Androi
 
 ```text
 app/src/main/java/com/smolkat/geflipper/
-├── core/        # Pure Kotlin math, models, default 29-item snapshot (JVM-tested)
+├── core/        # Pure Kotlin math, models, default 500-item snapshot (JVM-tested)
 ├── data/        # SharedPreferences + org.json store, WikiApiClient, FlipController
 ├── receiver/    # LimitResetReceiver (4h GE buy limit reset notifications)
 └── ui/          # UiTheme, custom Canvas charts, Market / Simulator / Slots / Settings

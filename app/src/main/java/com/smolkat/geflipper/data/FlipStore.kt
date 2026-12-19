@@ -53,10 +53,17 @@ class FlipStore(context: Context) {
     }
 
     fun loadItems(): List<FlipItem> {
-        val raw = prefs.getString(KEY_ITEMS, null) ?: return DefaultItems.SNAPSHOT
+        val raw = prefs.getString(KEY_ITEMS, null)
+        if (raw == null) {
+            prefs.edit().putInt(KEY_SEED_VERSION, DefaultItems.SEED_VERSION).apply()
+            return DefaultItems.SNAPSHOT
+        }
         return try {
             val arr = JSONArray(raw)
-            if (arr.length() == 0) return DefaultItems.SNAPSHOT
+            if (arr.length() == 0) {
+                prefs.edit().putInt(KEY_SEED_VERSION, DefaultItems.SEED_VERSION).apply()
+                return DefaultItems.SNAPSHOT
+            }
             val list = ArrayList<FlipItem>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
@@ -81,7 +88,40 @@ class FlipStore(context: Context) {
                     )
                 )
             }
-            list
+            val savedSeed = prefs.getInt(KEY_SEED_VERSION, 1)
+            if (savedSeed < DefaultItems.SEED_VERSION) {
+                val existingById = list.associateBy { it.id }
+                val merged = ArrayList<FlipItem>(DefaultItems.SNAPSHOT.size + list.size)
+                // Preserve user custom items first
+                list.filter { it.isCustom }.forEach { merged.add(it) }
+                // Add all curated defaults, keeping any fresher existing price/volume data
+                val defaultIds = HashSet<Int>(DefaultItems.SNAPSHOT.size)
+                for (def in DefaultItems.SNAPSHOT) {
+                    defaultIds.add(def.id)
+                    val prev = existingById[def.id]
+                    if (prev != null && !prev.isCustom) {
+                        merged.add(def.copy(
+                            low = if (prev.low > 0L && (prev.lowTime ?: 0L) > (def.lowTime ?: 0L)) prev.low else def.low,
+                            high = if (prev.high > 0L && (prev.highTime ?: 0L) > (def.highTime ?: 0L)) prev.high else def.high,
+                            vol1hLow = if ((prev.lowTime ?: 0L) > (def.lowTime ?: 0L)) prev.vol1hLow else def.vol1hLow,
+                            vol1hHigh = if ((prev.highTime ?: 0L) > (def.highTime ?: 0L)) prev.vol1hHigh else def.vol1hHigh,
+                            vol24hLow = if ((prev.lowTime ?: 0L) > (def.lowTime ?: 0L)) prev.vol24hLow else def.vol24hLow,
+                            vol24hHigh = if ((prev.highTime ?: 0L) > (def.highTime ?: 0L)) prev.vol24hHigh else def.vol24hHigh,
+                            lowTime = maxOf(prev.lowTime ?: 0L, def.lowTime ?: 0L).takeIf { it > 0L },
+                            highTime = maxOf(prev.highTime ?: 0L, def.highTime ?: 0L).takeIf { it > 0L }
+                        ))
+                    } else if (prev == null) {
+                        merged.add(def)
+                    }
+                }
+                // Keep any non-custom legacy items if somehow absent
+                list.filter { !it.isCustom && it.id !in defaultIds }.forEach { merged.add(it) }
+                saveItems(merged)
+                prefs.edit().putInt(KEY_SEED_VERSION, DefaultItems.SEED_VERSION).apply()
+                merged
+            } else {
+                list
+            }
         } catch (_: Exception) {
             DefaultItems.SNAPSHOT
         }
@@ -322,5 +362,6 @@ class FlipStore(context: Context) {
         private const val KEY_SLOTS = "slots"
         private const val KEY_LEDGER = "ledger"
         private const val KEY_MAPPING_CACHE = "mapping_cache"
+        private const val KEY_SEED_VERSION = "seed_version"
     }
 }

@@ -22,6 +22,7 @@ enum class ItemCategory(val label: String) {
     POTIONS("Potions"),
     AMMO("Ammo"),
     HERBS("Herbs"),
+    RESOURCES("Resources"),
     GEAR("Gear"),
     CUSTOM("Custom")
 }
