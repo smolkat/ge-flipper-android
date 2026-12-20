@@ -297,7 +297,8 @@ object GeMath {
         limitResetAtMillis: Long?,
         nowMillis: Long,
         isFavorite: Boolean,
-        latestRefTimeSec: Long?
+        latestRefTimeSec: Long?,
+        history: ItemHistory? = null
     ): AnalyzedItem {
         val remainingMs = if (limitResetAtMillis != null && limitResetAtMillis > nowMillis) {
             limitResetAtMillis - nowMillis
@@ -331,14 +332,28 @@ object GeMath {
         val oldestTradeSec = listOfNotNull(item.lowTime, item.highTime).minOrNull()
         val isStale = latestRefTimeSec != null && oldestTradeSec != null && (latestRefTimeSec - oldestTradeSec) > 600L
 
-        val flags = ArrayList<RiskFlag>(4)
+        val technical = TechnicalAnalysis.analyze(item, history)
+
+        val flags = ArrayList<RiskFlag>(6)
         if (limitReached) flags.add(RiskFlag.LIMIT_HIT)
+        if (technical.verdict == TradeVerdict.AVOID_SPIKE || technical.regime == MarketRegime.SPIKE_TOP) {
+            flags.add(RiskFlag.SPIKE_HIGH)
+        }
+        if ((technical.rsi14_7d ?: 50.0) >= 70.0) flags.add(RiskFlag.OVERBOUGHT)
+        if (technical.verdict == TradeVerdict.AVOID_FALLING || technical.regime == MarketRegime.DOWNTREND) {
+            flags.add(RiskFlag.FALLING)
+        }
+        if (technical.spreadRatioVs7d != null && technical.spreadRatioVs7d >= 2.4 && spreadPct >= 2.5) {
+            flags.add(RiskFlag.ABNORMAL_SPREAD)
+        }
+        if (technical.regime == MarketRegime.VOLATILE) flags.add(RiskFlag.VOLATILE)
+        if (!technical.hasDeepHistory) flags.add(RiskFlag.UNVERIFIED)
         if (item.taxExempt || item.high < GE_TAX_MIN_PRICE) flags.add(RiskFlag.TAX_EXEMPT)
         if (isStale) flags.add(RiskFlag.STALE)
         if (totalVol24h < 500L) flags.add(RiskFlag.LOW_VOL)
         if (spreadPct > 8.0) flags.add(RiskFlag.WIDE_SPREAD)
 
-        val score = computeFlipScore(
+        val rawScore = computeFlipScore(
             netMargin = netMargin,
             roiPct = roiPct,
             maxProfit = maxProfit,
@@ -347,6 +362,9 @@ object GeMath {
             isStale = isStale,
             spreadPct = spreadPct
         )
+        // Apply multi-timeframe TA / anomaly / ML risk penalty (and small bonus for verified safe range-bound flips)
+        val verifiedBonus = if (technical.hasDeepHistory && technical.verdict == TradeVerdict.STRONG_FLIP && rawScore > 0) 6 else 0
+        val adjustedScore = if (rawScore <= 0) 0 else (rawScore - technical.scorePenalty + verifiedBonus).coerceIn(1, 100)
 
         return AnalyzedItem(
             item = item,
@@ -365,10 +383,12 @@ object GeMath {
             sellEst = sellEst,
             roundTripHours = roundTripHours,
             gpPerHour = gpPerHour,
-            flipScore = score,
+            flipScore = adjustedScore,
+            rawFlipScore = rawScore,
             riskFlags = flags,
-            suggestedBuy = suggestBuyPrice(item),
-            suggestedSell = suggestSellPrice(item)
+            suggestedBuy = technical.safeBuyPrice,
+            suggestedSell = technical.safeSellPrice,
+            technical = technical
         )
     }
 
@@ -389,7 +409,8 @@ object GeMath {
                 (!filter.fitsStackOnly || a.capitalRequired <= settings.capitalGp) &&
                 (!filter.fitsSlotOnly || a.capitalRequired <= settings.slotBudgetGp) &&
                 (!filter.fastOnly || a.roundTripHours <= 4.0) &&
-                (!filter.hideLimitHit || !a.limitReached)
+                (!filter.hideLimitHit || !a.limitReached) &&
+                (!filter.safeTaOnly || a.technical.verdict !in setOf(TradeVerdict.AVOID_SPIKE, TradeVerdict.AVOID_FALLING))
         }
 
         val opportunitySort = filter.sortBy in setOf(
@@ -463,8 +484,12 @@ object GeMath {
     }
 
     fun pickTopOpportunity(analyzed: List<AnalyzedItem>): AnalyzedItem? {
-        return analyzed
-            .filter { !it.limitReached && it.netMargin > 0L }
-            .maxWithOrNull(compareBy<AnalyzedItem> { it.flipScore }.thenBy { it.maxProfit })
+        val safe = analyzed.filter {
+            !it.limitReached &&
+                it.netMargin > 0L &&
+                it.technical.verdict !in setOf(TradeVerdict.AVOID_SPIKE, TradeVerdict.AVOID_FALLING)
+        }
+        val pool = if (safe.isNotEmpty()) safe else analyzed.filter { !it.limitReached && it.netMargin > 0L }
+        return pool.maxWithOrNull(compareBy<AnalyzedItem> { it.flipScore }.thenBy { it.maxProfit })
     }
 }

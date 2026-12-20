@@ -2,6 +2,8 @@ package com.smolkat.geflipper.data
 
 import com.smolkat.geflipper.core.DefaultItems
 import com.smolkat.geflipper.core.FlipItem
+import com.smolkat.geflipper.core.ItemHistory
+import com.smolkat.geflipper.core.PricePoint
 import com.smolkat.geflipper.core.WikiMappingItem
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,6 +62,12 @@ object WikiApiClient {
             JSONObject()
         }
 
+        val h6Data = try {
+            JSONObject(getJson("6h")).optJSONObject("data") ?: JSONObject()
+        } catch (_: Exception) {
+            JSONObject()
+        }
+
         val h24Data = try {
             JSONObject(getJson("24h")).optJSONObject("data") ?: JSONObject()
         } catch (_: Exception) {
@@ -73,6 +81,7 @@ object WikiApiClient {
             val key = item.id.toString()
             val live = latestData.optJSONObject(key)
             val v1h = h1Data.optJSONObject(key)
+            val v6h = h6Data.optJSONObject(key)
             val v24h = h24Data.optJSONObject(key)
 
             val liveHigh = live?.optLong("high", 0L) ?: 0L
@@ -95,6 +104,12 @@ object WikiApiClient {
                 vol1hHigh = v1h?.optLong("highPriceVolume", item.vol1hHigh) ?: item.vol1hHigh,
                 vol24hLow = v24h?.optLong("lowPriceVolume", item.vol24hLow) ?: item.vol24hLow,
                 vol24hHigh = v24h?.optLong("highPriceVolume", item.vol24hHigh) ?: item.vol24hHigh,
+                avg1hLow = v1h?.optLong("avgLowPrice", item.avg1hLow)?.takeIf { it > 0L } ?: item.avg1hLow,
+                avg1hHigh = v1h?.optLong("avgHighPrice", item.avg1hHigh)?.takeIf { it > 0L } ?: item.avg1hHigh,
+                avg6hLow = v6h?.optLong("avgLowPrice", item.avg6hLow)?.takeIf { it > 0L } ?: item.avg6hLow,
+                avg6hHigh = v6h?.optLong("avgHighPrice", item.avg6hHigh)?.takeIf { it > 0L } ?: item.avg6hHigh,
+                avg24hLow = v24h?.optLong("avgLowPrice", item.avg24hLow)?.takeIf { it > 0L } ?: item.avg24hLow,
+                avg24hHigh = v24h?.optLong("avgHighPrice", item.avg24hHigh)?.takeIf { it > 0L } ?: item.avg24hHigh,
                 taxExempt = item.taxExempt || item.id in DefaultItems.TAX_EXEMPT_IDS
             )
         }
@@ -103,6 +118,43 @@ object WikiApiClient {
             items = updated,
             updatedCount = updatedCount,
             latestRefTimeSec = if (maxTs > 0L) maxTs else null
+        )
+    }
+
+    fun fetchTimeseries(itemId: Int, timestep: String, maxPoints: Int): List<PricePoint> {
+        val root = JSONObject(getJson("timeseries?timestep=$timestep&id=$itemId"))
+        val arr = root.optJSONArray("data") ?: JSONArray()
+        val startIdx = (arr.length() - maxPoints).coerceAtLeast(0)
+        val out = ArrayList<PricePoint>((arr.length() - startIdx).coerceAtLeast(0))
+        for (i in startIdx until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val ts = o.optLong("timestamp", 0L)
+            if (ts <= 0L) continue
+            val lo = if (o.has("avgLowPrice") && !o.isNull("avgLowPrice")) o.optLong("avgLowPrice").takeIf { it > 0L } else null
+            val hi = if (o.has("avgHighPrice") && !o.isNull("avgHighPrice")) o.optLong("avgHighPrice").takeIf { it > 0L } else null
+            val vl = o.optLong("lowPriceVolume", 0L).coerceAtLeast(0L)
+            val vh = o.optLong("highPriceVolume", 0L).coerceAtLeast(0L)
+            out.add(PricePoint(ts, lo, hi, vl, vh))
+        }
+        return out
+    }
+
+    fun fetchItemHistory(itemId: Int): ItemHistory {
+        val hourly = try {
+            fetchTimeseries(itemId, "1h", maxPoints = 168)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val sixHourly = try {
+            fetchTimeseries(itemId, "6h", maxPoints = 360)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return ItemHistory(
+            itemId = itemId,
+            fetchedAtMillis = System.currentTimeMillis(),
+            hourly = hourly,
+            sixHourly = sixHourly
         )
     }
 

@@ -54,6 +54,90 @@ enum class SlotStatus(val label: String) {
     READY("Ready")
 }
 
+data class PricePoint(
+    val timestampSec: Long,
+    val avgLow: Long?,
+    val avgHigh: Long?,
+    val volLow: Long,
+    val volHigh: Long
+) {
+    val midpoint: Double?
+        get() = when {
+            avgLow != null && avgHigh != null && avgLow > 0L && avgHigh > 0L -> (avgLow + avgHigh) / 2.0
+            avgHigh != null && avgHigh > 0L -> avgHigh.toDouble()
+            avgLow != null && avgLow > 0L -> avgLow.toDouble()
+            else -> null
+        }
+
+    val totalVolume: Long get() = (volLow + volHigh).coerceAtLeast(0L)
+}
+
+data class ItemHistory(
+    val itemId: Int,
+    val fetchedAtMillis: Long,
+    val hourly: List<PricePoint>,
+    val sixHourly: List<PricePoint>
+)
+
+enum class MarketRegime(val label: String) {
+    RANGE_BOUND("Range-Bound"),
+    UPTREND("Uptrend"),
+    DOWNTREND("Downtrend"),
+    SPIKE_TOP("Spike Top"),
+    CRASH_DIP("Crash Dip"),
+    VOLATILE("Volatile"),
+    NO_HISTORY("24h Only")
+}
+
+enum class TradeVerdict(val label: String) {
+    STRONG_FLIP("Strong Flip"),
+    GOOD_FLIP("Good Flip"),
+    CAUTION("Caution"),
+    AVOID_SPIKE("Avoid Spike"),
+    AVOID_FALLING("Avoid Falling"),
+    WAIT_DATA("24h Only")
+}
+
+data class TechnicalReport(
+    val hasDeepHistory: Boolean,
+    val points7d: Int,
+    val points30d: Int,
+    val points90d: Int,
+    val median7d: Double?,
+    val median30d: Double?,
+    val sma7d: Double?,
+    val sma30d: Double?,
+    val ema24h: Double?,
+    val ema7d: Double?,
+    val madZ7d: Double,
+    val madZ30d: Double,
+    val pctVs7dMedian: Double,
+    val pctVs30dMedian: Double,
+    val percentile7d: Double?,
+    val percentile30d: Double?,
+    val rsi14_7d: Double?,
+    val rsi14_30d: Double?,
+    val bbPercentB: Double?,
+    val bbUpper: Double?,
+    val bbLower: Double?,
+    val slope7dPctPerDay: Double,
+    val slope30dPctPerDay: Double,
+    val volatility7dPct: Double,
+    val volatility30dPct: Double,
+    val medianSpread7dPct: Double?,
+    val spreadRatioVs7d: Double?,
+    val volumeZScore: Double,
+    val sellPressureRatio: Double,
+    val meanReversionDownProb: Double,
+    val riskScore: Int,
+    val regime: MarketRegime,
+    val verdict: TradeVerdict,
+    val safeBuyPrice: Long,
+    val safeSellPrice: Long,
+    val scorePenalty: Int,
+    val reasons: List<String>
+)
+
 data class FlipItem(
     val id: Int,
     val name: String,
@@ -68,7 +152,13 @@ data class FlipItem(
     val lowTime: Long? = null,
     val highTime: Long? = null,
     val taxExempt: Boolean = false,
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
+    val avg1hLow: Long = 0L,
+    val avg1hHigh: Long = 0L,
+    val avg6hLow: Long = 0L,
+    val avg6hHigh: Long = 0L,
+    val avg24hLow: Long = 0L,
+    val avg24hHigh: Long = 0L
 )
 
 data class WikiMappingItem(
@@ -90,7 +180,13 @@ enum class RiskFlag(val label: String) {
     LOW_VOL("Low Vol"),
     WIDE_SPREAD("Wide Spread"),
     TAX_EXEMPT("0% Tax"),
-    LIMIT_HIT("Limit Hit")
+    LIMIT_HIT("Limit Hit"),
+    SPIKE_HIGH("Spike Trap"),
+    OVERBOUGHT("Overbought"),
+    FALLING("Falling"),
+    ABNORMAL_SPREAD("Fake Spread"),
+    VOLATILE("Volatile"),
+    UNVERIFIED("24h Only")
 }
 
 data class AnalyzedItem(
@@ -111,9 +207,11 @@ data class AnalyzedItem(
     val roundTripHours: Double,
     val gpPerHour: Double,
     val flipScore: Int,
+    val rawFlipScore: Int,
     val riskFlags: List<RiskFlag>,
     val suggestedBuy: Long,
-    val suggestedSell: Long
+    val suggestedSell: Long,
+    val technical: TechnicalReport
 )
 
 data class GeSlot(
@@ -181,6 +279,7 @@ data class FilterState(
     val fitsSlotOnly: Boolean = false,
     val fastOnly: Boolean = false,
     val hideLimitHit: Boolean = false,
+    val safeTaOnly: Boolean = false,
     val sortBy: SortOption = SortOption.SCORE_DESC
 )
 

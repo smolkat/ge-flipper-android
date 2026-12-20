@@ -15,6 +15,7 @@ import com.smolkat.geflipper.core.FlipRecord
 import com.smolkat.geflipper.core.GeMath
 import com.smolkat.geflipper.core.GeSlot
 import com.smolkat.geflipper.core.ItemCategory
+import com.smolkat.geflipper.core.ItemHistory
 import com.smolkat.geflipper.core.LimitEntry
 import com.smolkat.geflipper.core.SlotStatus
 import com.smolkat.geflipper.core.WikiMappingItem
@@ -33,6 +34,7 @@ class FlipController(private val appContext: Context) {
     private val store = FlipStore(appContext)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
+    private val taExecutor = Executors.newSingleThreadExecutor()
     private val listeners = ArrayList<() -> Unit>()
 
     var settings: AppSettings = store.loadSettings()
@@ -48,6 +50,13 @@ class FlipController(private val appContext: Context) {
     var ledger: List<FlipRecord> = store.loadLedger()
         private set
     var mappingCache: List<WikiMappingItem> = store.loadMappingCache()
+        private set
+    var historyMap: Map<Int, ItemHistory> = store.loadHistoryCache()
+        private set
+    private val inFlightHistoryIds = HashSet<Int>()
+    @Volatile
+    private var taScanRunning = false
+    var taScanStatus: String = ""
         private set
 
     var filter: FilterState = FilterState()
@@ -103,7 +112,8 @@ class FlipController(private val appContext: Context) {
                 limitResetAtMillis = limits[item.id]?.resetAtMillis,
                 nowMillis = now,
                 isFavorite = item.id in favorites,
-                latestRefTimeSec = latestRefTimeSec
+                latestRefTimeSec = latestRefTimeSec,
+                history = historyMap[item.id]
             )
         }
         lastAnalyzed = list
@@ -342,6 +352,7 @@ class FlipController(private val appContext: Context) {
                     store.saveSyncMeta(lastSyncMillis, latestRefTimeSec)
                     notifyListeners()
                     onDone?.invoke(true, lastSyncMessage)
+                    scanTopCandidatesHistory()
                 }
             } catch (e: Exception) {
                 mainHandler.post {
@@ -349,6 +360,111 @@ class FlipController(private val appContext: Context) {
                     lastSyncMessage = "Offline • using cached prices"
                     notifyListeners()
                     onDone?.invoke(false, e.message ?: "Network error")
+                }
+            }
+        }
+    }
+
+    fun getHistoryForItem(itemId: Int): ItemHistory? = historyMap[itemId]
+
+    fun isHistoryLoading(itemId: Int): Boolean = itemId in inFlightHistoryIds
+
+    fun ensureHistoryForItem(itemId: Int, force: Boolean = false) {
+        val existing = historyMap[itemId]
+        val now = System.currentTimeMillis()
+        if (!force && existing != null && (now - existing.fetchedAtMillis) < HISTORY_TTL_MS) {
+            return
+        }
+        if (itemId in inFlightHistoryIds) return
+        inFlightHistoryIds.add(itemId)
+        notifyListeners()
+
+        taExecutor.execute {
+            try {
+                val fetched = WikiApiClient.fetchItemHistory(itemId)
+                mainHandler.post {
+                    inFlightHistoryIds.remove(itemId)
+                    if (fetched.hourly.isNotEmpty() || fetched.sixHourly.isNotEmpty()) {
+                        historyMap = historyMap + (itemId to fetched)
+                        store.saveItemHistory(fetched)
+                    }
+                    notifyListeners()
+                }
+            } catch (_: Exception) {
+                mainHandler.post {
+                    inFlightHistoryIds.remove(itemId)
+                    notifyListeners()
+                }
+            }
+        }
+    }
+
+    /**
+     * Politely enriches 7d/30d/90d timeseries for the top Market candidates, favorites,
+     * and active GE slots so spike traps are caught and demoted on the Market screen automatically.
+     */
+    fun scanTopCandidatesHistory(maxItems: Int = 30) {
+        if (taScanRunning) return
+        val now = System.currentTimeMillis()
+        val priorityIds = LinkedHashSet<Int>()
+        slots.forEach { priorityIds.add(it.itemId) }
+        favorites.forEach { priorityIds.add(it) }
+        lastAnalyzed
+            .filter { !it.limitReached && it.netMargin > 0L }
+            .sortedByDescending { it.rawFlipScore }
+            .take(maxItems)
+            .forEach { priorityIds.add(it.item.id) }
+
+        val toFetch = priorityIds.filter { id ->
+            val h = historyMap[id]
+            h == null || (now - h.fetchedAtMillis) >= HISTORY_TTL_MS
+        }.take(maxItems)
+
+        if (toFetch.isEmpty()) {
+            taScanStatus = "TA ready (${historyMap.size})"
+            return
+        }
+
+        taScanRunning = true
+        taScanStatus = "TA 0/${toFetch.size}"
+        notifyListeners()
+
+        taExecutor.execute {
+            var done = 0
+            try {
+                for (id in toFetch) {
+                    try {
+                        val fetched = WikiApiClient.fetchItemHistory(id)
+                        if (fetched.hourly.isNotEmpty() || fetched.sixHourly.isNotEmpty()) {
+                            mainHandler.post {
+                                historyMap = historyMap + (id to fetched)
+                                store.saveItemHistory(fetched)
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // Skip transient failures politely and keep scanning
+                    }
+                    done++
+                    val curDone = done
+                    if (curDone % 3 == 0 || curDone == toFetch.size) {
+                        mainHandler.post {
+                            taScanStatus = if (curDone < toFetch.size) "TA $curDone/${toFetch.size}" else "TA ready (${historyMap.size})"
+                            notifyListeners()
+                        }
+                    }
+                    try {
+                        Thread.sleep(320L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            } finally {
+                taScanRunning = false
+                mainHandler.post {
+                    if (taScanStatus.startsWith("TA ") && !taScanStatus.startsWith("TA ready")) {
+                        taScanStatus = "TA ready (${historyMap.size})"
+                    }
+                    notifyListeners()
                 }
             }
         }
@@ -422,5 +538,9 @@ class FlipController(private val appContext: Context) {
             }
         } catch (_: Exception) {
         }
+    }
+
+    companion object {
+        private const val HISTORY_TTL_MS: Long = 45L * 60L * 1000L
     }
 }

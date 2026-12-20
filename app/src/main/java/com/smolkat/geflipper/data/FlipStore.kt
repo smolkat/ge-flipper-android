@@ -9,7 +9,9 @@ import com.smolkat.geflipper.core.FlipItem
 import com.smolkat.geflipper.core.FlipRecord
 import com.smolkat.geflipper.core.GeSlot
 import com.smolkat.geflipper.core.ItemCategory
+import com.smolkat.geflipper.core.ItemHistory
 import com.smolkat.geflipper.core.LimitEntry
+import com.smolkat.geflipper.core.PricePoint
 import com.smolkat.geflipper.core.SlotStatus
 import com.smolkat.geflipper.core.ThemeMode
 import com.smolkat.geflipper.core.WikiMappingItem
@@ -19,6 +21,8 @@ import org.json.JSONObject
 class FlipStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val historyPrefs: SharedPreferences =
+        context.getSharedPreferences(HISTORY_PREFS_NAME, Context.MODE_PRIVATE)
 
     fun loadSettings(): AppSettings {
         val raw = prefs.getString(KEY_SETTINGS, null) ?: return AppSettings()
@@ -84,7 +88,13 @@ class FlipStore(context: Context) {
                         lowTime = if (o.has("lowTime") && !o.isNull("lowTime")) o.optLong("lowTime") else null,
                         highTime = if (o.has("highTime") && !o.isNull("highTime")) o.optLong("highTime") else null,
                         taxExempt = o.optBoolean("taxExempt", false),
-                        isCustom = o.optBoolean("isCustom", false)
+                        isCustom = o.optBoolean("isCustom", false),
+                        avg1hLow = o.optLong("avg1hLow", 0L).coerceAtLeast(0L),
+                        avg1hHigh = o.optLong("avg1hHigh", 0L).coerceAtLeast(0L),
+                        avg6hLow = o.optLong("avg6hLow", 0L).coerceAtLeast(0L),
+                        avg6hHigh = o.optLong("avg6hHigh", 0L).coerceAtLeast(0L),
+                        avg24hLow = o.optLong("avg24hLow", 0L).coerceAtLeast(0L),
+                        avg24hHigh = o.optLong("avg24hHigh", 0L).coerceAtLeast(0L)
                     )
                 )
             }
@@ -143,6 +153,12 @@ class FlipStore(context: Context) {
                 .put("vol24hHigh", item.vol24hHigh)
                 .put("taxExempt", item.taxExempt)
                 .put("isCustom", item.isCustom)
+                .put("avg1hLow", item.avg1hLow)
+                .put("avg1hHigh", item.avg1hHigh)
+                .put("avg6hLow", item.avg6hLow)
+                .put("avg6hHigh", item.avg6hHigh)
+                .put("avg24hLow", item.avg24hLow)
+                .put("avg24hHigh", item.avg24hHigh)
             if (item.lowTime != null) o.put("lowTime", item.lowTime)
             if (item.highTime != null) o.put("highTime", item.highTime)
             arr.put(o)
@@ -351,8 +367,68 @@ class FlipStore(context: Context) {
         prefs.edit().putString(KEY_MAPPING_CACHE, arr.toString()).apply()
     }
 
+    fun loadHistoryCache(): Map<Int, ItemHistory> {
+        val all = historyPrefs.all
+        if (all.isEmpty()) return emptyMap()
+        val out = HashMap<Int, ItemHistory>(all.size)
+        for ((k, v) in all) {
+            val id = k.toIntOrNull() ?: continue
+            val raw = v as? String ?: continue
+            try {
+                val obj = JSONObject(raw)
+                val fetched = obj.optLong("t", 0L)
+                val h = parsePoints(obj.optString("h", ""))
+                val s = parsePoints(obj.optString("s", ""))
+                out[id] = ItemHistory(id, fetched, h, s)
+            } catch (_: Exception) {
+            }
+        }
+        return out
+    }
+
+    fun saveItemHistory(history: ItemHistory) {
+        val obj = JSONObject()
+            .put("t", history.fetchedAtMillis)
+            .put("h", encodePoints(history.hourly))
+            .put("s", encodePoints(history.sixHourly))
+        historyPrefs.edit().putString(history.itemId.toString(), obj.toString()).apply()
+    }
+
+    private fun encodePoints(pts: List<PricePoint>): String {
+        if (pts.isEmpty()) return ""
+        val sb = StringBuilder(pts.size * 24)
+        for (i in pts.indices) {
+            if (i > 0) sb.append(';')
+            val p = pts[i]
+            sb.append(p.timestampSec).append(',')
+                .append(p.avgLow ?: 0L).append(',')
+                .append(p.avgHigh ?: 0L).append(',')
+                .append(p.volLow).append(',')
+                .append(p.volHigh)
+        }
+        return sb.toString()
+    }
+
+    private fun parsePoints(raw: String): List<PricePoint> {
+        if (raw.isEmpty()) return emptyList()
+        val chunks = raw.split(';')
+        val out = ArrayList<PricePoint>(chunks.size)
+        for (c in chunks) {
+            val f = c.split(',')
+            if (f.size < 5) continue
+            val ts = f[0].toLongOrNull() ?: continue
+            val lo = f[1].toLongOrNull()?.takeIf { it > 0L }
+            val hi = f[2].toLongOrNull()?.takeIf { it > 0L }
+            val vl = f[3].toLongOrNull() ?: 0L
+            val vh = f[4].toLongOrNull() ?: 0L
+            out.add(PricePoint(ts, lo, hi, vl, vh))
+        }
+        return out
+    }
+
     companion object {
         private const val PREFS_NAME = "ge_flipper_prefs_v1"
+        private const val HISTORY_PREFS_NAME = "ge_flipper_history_v1"
         private const val KEY_SETTINGS = "settings"
         private const val KEY_ITEMS = "items"
         private const val KEY_LAST_SYNC_MS = "last_sync_ms"

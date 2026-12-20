@@ -56,7 +56,8 @@ class MarketScreen(
             append(controller.filter.fitsStackOnly).append('|')
             append(controller.filter.fitsSlotOnly).append('|')
             append(controller.filter.fastOnly).append('|')
-            append(controller.filter.hideLimitHit)
+            append(controller.filter.hideLimitHit).append('|')
+            append(controller.filter.safeTaOnly)
         }
         if (filterResetKey != lastFilterResetKey) {
             lastFilterResetKey = filterResetKey
@@ -70,10 +71,11 @@ class MarketScreen(
             append(filterResetKey).append('|')
             append(visibleLimit).append('|').append(filtered.size).append('|')
             append(controller.syncStatus.name).append('|')
+            append(controller.taScanStatus).append('|')
             append(controller.limits.keys.sorted().joinToString(",")).append('|')
             append(controller.favorites.sorted().joinToString(",")).append('|')
             append(controller.slots.joinToString(",") { "${it.itemId}:${it.status.name}:${it.buyPrice}:${it.targetSellPrice}:${it.qty}" }).append('|')
-            append(pageItems.joinToString(",") { "${it.item.id}:${it.item.low}:${it.item.high}:${it.flipScore}" })
+            append(pageItems.joinToString(",") { "${it.item.id}:${it.item.low}:${it.item.high}:${it.flipScore}:${it.technical.verdict.name}" })
         }
 
         val shellSig = "SHELL:${p.bg}|${p.accent}"
@@ -99,12 +101,15 @@ class MarketScreen(
         val statusText = when (controller.syncStatus) {
             SyncStatus.SYNCING -> "Syncing…"
             SyncStatus.LIVE -> {
-                if (controller.lastSyncMillis > 0L) {
+                val base = if (controller.lastSyncMillis > 0L) {
                     val ageSec = ((System.currentTimeMillis() - controller.lastSyncMillis) / 1000L).coerceAtLeast(0L)
                     "Live • ${GeMath.formatAgeSeconds(ageSec)}"
                 } else {
                     "Live Wiki"
                 }
+                if (controller.taScanStatus.isNotEmpty() && !controller.taScanStatus.startsWith("TA ready")) {
+                    "$base • ${controller.taScanStatus}"
+                } else base
             }
             SyncStatus.OFFLINE -> "Offline"
             SyncStatus.SNAPSHOT -> "Snapshot"
@@ -361,6 +366,7 @@ class MarketScreen(
 
         val f = controller.filter
         val defs = listOf(
+            Triple("Safe TA", f.safeTaOnly) { controller.updateFilter { it.copy(safeTaOnly = !it.safeTaOnly) } },
             Triple("Profitable", f.profitableOnly) { controller.updateFilter { it.copy(profitableOnly = !it.profitableOnly) } },
             Triple("Fits Slot", f.fitsSlotOnly) { controller.updateFilter { it.copy(fitsSlotOnly = !it.fitsSlotOnly) } },
             Triple("Fits Stack", f.fitsStackOnly) { controller.updateFilter { it.copy(fitsStackOnly = !it.fitsStackOnly) } },
@@ -765,21 +771,31 @@ class MarketScreen(
         )
         card.addView(timingRow)
 
-        // Risk flags (only if present)
-        val displayFlags = a.riskFlags.filter { it != RiskFlag.LIMIT_HIT }
-        if (displayFlags.isNotEmpty() || a.capitalRequired > controller.settings.capitalGp) {
+        // Risk flags (only if present) — show most critical TA alerts first (max 3 pills to keep cards clean)
+        val displayFlags = a.riskFlags.filter { it != RiskFlag.LIMIT_HIT && it != RiskFlag.UNVERIFIED }.take(3)
+        if (displayFlags.isNotEmpty() || a.capitalRequired > controller.settings.capitalGp || (a.technical.hasDeepHistory && a.technical.verdict == com.smolkat.geflipper.core.TradeVerdict.STRONG_FLIP)) {
             val flagRow = UiTheme.row(context).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).margins(context, top = 6f)
             }
+            if (a.technical.hasDeepHistory && a.technical.verdict == com.smolkat.geflipper.core.TradeVerdict.STRONG_FLIP && displayFlags.isEmpty()) {
+                flagRow.addView(
+                    UiTheme.badge(context, "✓ 30d Verified", p.positive, p.positiveSoft, sizeSp = 9.5f).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).margins(context, right = 5f)
+                    }
+                )
+            }
             for (rf in displayFlags) {
                 val (fc, fbg) = when (rf) {
                     RiskFlag.TAX_EXEMPT -> p.positive to p.positiveSoft
-                    RiskFlag.STALE, RiskFlag.LOW_VOL -> p.warning to p.warningSoft
-                    RiskFlag.WIDE_SPREAD -> p.negative to p.negativeSoft
-                    RiskFlag.LIMIT_HIT -> p.warning to p.warningSoft
+                    RiskFlag.SPIKE_HIGH, RiskFlag.FALLING, RiskFlag.WIDE_SPREAD -> p.negative to p.negativeSoft
+                    RiskFlag.OVERBOUGHT, RiskFlag.ABNORMAL_SPREAD, RiskFlag.VOLATILE, RiskFlag.STALE, RiskFlag.LOW_VOL -> p.warning to p.warningSoft
+                    RiskFlag.LIMIT_HIT, RiskFlag.UNVERIFIED -> p.textMuted to p.surfaceAlt
                 }
                 flagRow.addView(
                     UiTheme.badge(context, rf.label, fc, fbg, sizeSp = 9.5f).apply {
@@ -790,7 +806,7 @@ class MarketScreen(
                     }
                 )
             }
-            if (a.capitalRequired > controller.settings.capitalGp) {
+            if (a.capitalRequired > controller.settings.capitalGp && displayFlags.size < 3) {
                 flagRow.addView(
                     UiTheme.badge(
                         context,

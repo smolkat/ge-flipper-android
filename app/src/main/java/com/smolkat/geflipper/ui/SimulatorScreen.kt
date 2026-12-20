@@ -17,7 +17,10 @@ import com.smolkat.geflipper.R
 import com.smolkat.geflipper.core.AnalyzedItem
 import com.smolkat.geflipper.core.GeMath
 import com.smolkat.geflipper.core.GeSlot
+import com.smolkat.geflipper.core.ItemHistory
+import com.smolkat.geflipper.core.MarketRegime
 import com.smolkat.geflipper.core.SlotMarketDelta
+import com.smolkat.geflipper.core.TradeVerdict
 import com.smolkat.geflipper.data.FlipController
 import com.smolkat.geflipper.ui.UiTheme.margins
 import java.util.Locale
@@ -59,10 +62,15 @@ class SimulatorScreen(
     private var limitInfoTv: TextView? = null
     private var headerSubTv: TextView? = null
     private var liveDeltaTv: TextView? = null
+    private var taContainer: LinearLayout? = null
+    private var selectedChartDays: Int = 30
+    private var lastTaSig: String = ""
 
     fun render(p: Palette) {
         palette = p
         val analyzed = controller.getSelectedAnalyzed() ?: return
+        // Automatically fetch 7d/30d/90d history on demand when viewing an item
+        controller.ensureHistoryForItem(analyzed.item.id)
         val activeSlot = controller.getActiveSlotForItem(analyzed.item.id)
         val isLocked = activeSlot != null && editingLockedSlotId != activeSlot.slotId
         val slotSig = if (activeSlot != null) {
@@ -112,6 +120,7 @@ class SimulatorScreen(
             headerSubTv?.text = "${analyzed.item.category.label} • Live Low ${GeMath.formatGp(analyzed.item.low)} / High ${GeMath.formatGp(analyzed.item.high)}"
             updateLiveDeltaText(activeSlot, analyzed)
         }
+        renderTaCard(p, analyzed, controller.getHistoryForItem(analyzed.item.id), isLocked)
         recalculate(analyzed, activeSlot, isLocked)
     }
 
@@ -119,6 +128,7 @@ class SimulatorScreen(
         loadedItemId = -1
         editingLockedSlotId = null
         lastShellSig = ""
+        lastTaSig = ""
         controller.selectItem(itemId)
     }
 
@@ -337,6 +347,16 @@ class SimulatorScreen(
         legend.addView(gph)
         profitCard.addView(legend)
         body.addView(profitCard)
+
+        // Multi-Timeframe Technical Analysis, Anomaly Detection & 7d/30d/90d Chart
+        taContainer = UiTheme.col(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).margins(context, top = 12f)
+        }
+        lastTaSig = ""
+        body.addView(taContainer)
 
         // Inputs Card (supports 11m / 500k shorthand; disabled while locked!)
         val inputsCard = UiTheme.col(context).apply {
@@ -678,6 +698,237 @@ class SimulatorScreen(
 
         scroll.addView(body)
         view.addView(scroll)
+    }
+
+    private fun renderTaCard(p: Palette, a: AnalyzedItem, history: ItemHistory?, isLocked: Boolean) {
+        val host = taContainer ?: return
+        val loading = controller.isHistoryLoading(a.item.id)
+        val tr = a.technical
+        val sig = "${p.bg}|${p.accent}|${a.item.id}|$selectedChartDays|$loading|${history?.fetchedAtMillis ?: 0L}|${tr.verdict.name}|${tr.riskScore}|$isLocked|${a.item.low}:${a.item.high}"
+        if (sig == lastTaSig && host.childCount > 0) return
+        lastTaSig = sig
+
+        host.removeAllViews()
+
+        val (vColor, vBg) = when (tr.verdict) {
+            TradeVerdict.STRONG_FLIP -> p.positive to p.positiveSoft
+            TradeVerdict.GOOD_FLIP -> p.info to p.infoSoft
+            TradeVerdict.CAUTION -> p.warning to p.warningSoft
+            TradeVerdict.AVOID_SPIKE, TradeVerdict.AVOID_FALLING -> p.negative to p.negativeSoft
+            TradeVerdict.WAIT_DATA -> p.textMuted to p.surfaceAlt
+        }
+        val borderColor = when (tr.verdict) {
+            TradeVerdict.AVOID_SPIKE, TradeVerdict.AVOID_FALLING -> UiTheme.withAlpha(p.negative, 0x99)
+            TradeVerdict.CAUTION -> UiTheme.withAlpha(p.warning, 0x77)
+            else -> p.border
+        }
+
+        val card = UiTheme.col(context).apply {
+            background = UiTheme.roundedBg(context, p.surface, 14f, borderColor, 1.2f)
+            setPadding(UiTheme.dp(context, 13f), UiTheme.dp(context, 11f), UiTheme.dp(context, 13f), UiTheme.dp(context, 11f))
+        }
+
+        // Top row: AI Verdict badge + Regime + Refresh button
+        val topRow = UiTheme.row(context)
+        topRow.addView(UiTheme.badge(context, tr.verdict.label.uppercase(Locale.US), vColor, vBg, sizeSp = 9.5f))
+        topRow.addView(
+            UiTheme.badge(context, tr.regime.label, p.textSecondary, p.surfaceAlt, sizeSp = 9.5f).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).margins(context, left = 5f)
+            }
+        )
+        topRow.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        topRow.addView(
+            UiTheme.pillButton(
+                context,
+                if (loading) "Loading…" else "↻ TA",
+                p.textSecondary,
+                p.surfaceAlt,
+                p.ripple,
+                p.border,
+                sizeSp = 10f,
+                horizPadDp = 8f,
+                vertPadDp = 4f
+            ) {
+                controller.ensureHistoryForItem(a.item.id, force = true)
+            }
+        )
+        card.addView(topRow)
+
+        // Timeframe tabs: 7D | 30D | 90D
+        val tfRow = UiTheme.row(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).margins(context, top = 8f)
+        }
+        tfRow.addView(
+            UiTheme.label(context, "PRICE TREND & ANOMALIES", 9.5f, p.textMuted, bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+        )
+        listOf(7, 30, 90).forEachIndexed { idx, days ->
+            val active = selectedChartDays == days
+            tfRow.addView(
+                UiTheme.pillButton(
+                    context,
+                    "${days}D",
+                    if (active) p.onAccent else p.textMuted,
+                    if (active) p.accent else p.surfaceAlt,
+                    p.ripple,
+                    sizeSp = 10f,
+                    horizPadDp = 8f,
+                    vertPadDp = 3f
+                ) {
+                    selectedChartDays = days
+                    renderTaCard(p, a, controller.getHistoryForItem(a.item.id), isLocked)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).margins(context, left = if (idx == 0) 0f else 4f)
+                }
+            )
+        }
+        card.addView(tfRow)
+
+        // Chart View
+        val chartPoints = when {
+            history == null -> emptyList()
+            selectedChartDays == 7 -> if (history.hourly.size >= 16) history.hourly.takeLast(168) else history.sixHourly.takeLast(28)
+            selectedChartDays == 30 -> if (history.sixHourly.size >= 12) history.sixHourly.takeLast(120) else history.hourly
+            else -> history.sixHourly.takeLast(360)
+        }
+        val medLine = when (selectedChartDays) {
+            7 -> tr.median7d
+            else -> tr.median30d ?: tr.median7d
+        }
+        val liveMid = if (a.item.low > 0L && a.item.high > 0L) (a.item.low + a.item.high) / 2L else a.item.low
+        val chart = PriceHistoryChart(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                UiTheme.dp(context, 148f)
+            ).margins(context, top = 6f)
+        }
+        chart.setData(
+            pts = chartPoints,
+            liveMid = liveMid,
+            median = medLine,
+            lineCol = p.info,
+            maCol = p.accent,
+            spikeCol = p.negative,
+            volCol = p.textMuted,
+            textCol = p.textMuted,
+            gridCol = p.border,
+            liveCol = p.positive
+        )
+        card.addView(chart)
+
+        // Compact 2x3 technical indicators grid
+        val g1 = UiTheme.row(context).apply {
+            background = UiTheme.roundedBg(context, p.surfaceAlt, 9f)
+            setPadding(UiTheme.dp(context, 9f), UiTheme.dp(context, 7f), UiTheme.dp(context, 9f), UiTheme.dp(context, 7f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).margins(context, top = 8f)
+        }
+        g1.addView(taCell(p, "7D MEDIAN", tr.median7d?.let { GeMath.formatCompact(it.toLong()) } ?: "—", p.textPrimary))
+        g1.addView(taCell(p, "30D MEDIAN", tr.median30d?.let { GeMath.formatCompact(it.toLong()) } ?: "—", p.textPrimary))
+        g1.addView(
+            taCell(
+                p, "MOD. Z-SCORE",
+                if (tr.hasDeepHistory) String.format(Locale.US, "%+.2f", tr.madZ7d) else "—",
+                if (tr.madZ7d >= 2.2) p.negative else if (tr.madZ7d >= 1.5) p.warning else p.positive
+            )
+        )
+        card.addView(g1)
+
+        val g2 = UiTheme.row(context).apply {
+            background = UiTheme.roundedBg(context, p.surfaceAlt, 9f)
+            setPadding(UiTheme.dp(context, 9f), UiTheme.dp(context, 7f), UiTheme.dp(context, 9f), UiTheme.dp(context, 7f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).margins(context, top = 5f)
+        }
+        g2.addView(
+            taCell(
+                p, "RSI-14 (7D)",
+                tr.rsi14_7d?.let { String.format(Locale.US, "%.0f", it) } ?: "—",
+                when {
+                    (tr.rsi14_7d ?: 50.0) >= 70.0 -> p.negative
+                    (tr.rsi14_7d ?: 50.0) <= 30.0 -> p.warning
+                    else -> p.positive
+                }
+            )
+        )
+        g2.addView(
+            taCell(
+                p, "30D RANGE %",
+                tr.percentile30d?.let { "${(it * 100.0).toInt()}th" } ?: "—",
+                if ((tr.percentile30d ?: 0.5) >= 0.85) p.negative else p.textPrimary
+            )
+        )
+        g2.addView(
+            taCell(
+                p, "DROP RISK",
+                "${tr.riskScore}%",
+                when {
+                    tr.riskScore >= 65 -> p.negative
+                    tr.riskScore >= 45 -> p.warning
+                    else -> p.positive
+                }
+            )
+        )
+        card.addView(g2)
+
+        // Reason bullets
+        for (reason in tr.reasons) {
+            card.addView(
+                UiTheme.label(context, "• $reason", 11f, if (tr.verdict in setOf(TradeVerdict.AVOID_SPIKE, TradeVerdict.AVOID_FALLING)) p.negative else p.textSecondary).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).margins(context, top = 4f)
+                }
+            )
+        }
+
+        // Safe Entry button if unlocked and spike/elevation detected
+        if (!isLocked && tr.verdict in setOf(TradeVerdict.AVOID_SPIKE, TradeVerdict.CAUTION) && tr.safeBuyPrice < a.item.low) {
+            card.addView(
+                UiTheme.pillButton(
+                    context,
+                    "Use Safe Entry: ${GeMath.formatGp(tr.safeBuyPrice)} → ${GeMath.formatGp(tr.safeSellPrice)}",
+                    p.onAccent,
+                    p.warning,
+                    p.ripple,
+                    sizeSp = 11f,
+                    horizPadDp = 10f,
+                    vertPadDp = 6f
+                ) {
+                    setFields(tr.safeBuyPrice, tr.safeSellPrice)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).margins(context, top = 8f)
+                }
+            )
+        }
+
+        host.addView(card)
+    }
+
+    private fun taCell(p: Palette, title: String, value: String, color: Int): LinearLayout {
+        return UiTheme.col(context).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(UiTheme.label(context, title, 8.5f, p.textMuted, bold = true, singleLine = true))
+            addView(UiTheme.label(context, value, 12.5f, color, bold = true, tabular = true, singleLine = true))
+        }
     }
 
     private fun updateLiveDeltaText(slot: GeSlot?, a: AnalyzedItem) {
