@@ -128,7 +128,10 @@ object TechnicalAnalysis {
             logit += 0.32 * (spreadRatio - 1.8).coerceAtMost(4.0)
         }
         if (slope7 < -0.7) {
-            logit += 0.38 * abs(slope7 + 0.7).coerceAtMost(4.0)
+            logit += 0.72 * abs(slope7 + 0.7).coerceAtMost(4.0)
+        }
+        if (slope30 < -0.3) {
+            logit += 0.48 * abs(slope30 + 0.3).coerceAtMost(3.5)
         }
         if (sellPressure > 0.62) {
             logit += 1.6 * (sellPressure - 0.62)
@@ -237,7 +240,7 @@ object TechnicalAnalysis {
 
         val verdict = when {
             isSpikeTop || (riskScore >= 72 && pct7 >= 3.0) -> TradeVerdict.AVOID_SPIKE
-            isFalling && riskScore >= 52 -> TradeVerdict.AVOID_FALLING
+            isFalling && (riskScore >= 50 || slope7 <= -2.0) -> TradeVerdict.AVOID_FALLING
             isCrashDip -> TradeVerdict.CAUTION
             riskScore >= 48 || penalty >= 24 -> TradeVerdict.CAUTION
             riskScore <= 26 && regime in setOf(MarketRegime.RANGE_BOUND, MarketRegime.UPTREND) -> TradeVerdict.STRONG_FLIP
